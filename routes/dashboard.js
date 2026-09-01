@@ -26,6 +26,30 @@ const DEFAULT_ITEMS = SLOT_KEYS.reduce((items, key) => {
     return items;
 }, {});
 
+function normalizeWatchlistItems(items = []) {
+    if (!Array.isArray(items)) return [];
+
+    return items
+        .map(item => ({
+            id: String(item.id || '').trim(),
+            category: String(item.category || '').trim(),
+            kind: String(item.kind || '').trim(),
+            title: String(item.title || '').trim(),
+            subtitle: String(item.subtitle || '').trim(),
+            logo: String(item.logo || '').trim(),
+            value: String(item.value || '').trim(),
+            buy: String(item.buy || '').trim(),
+            sell: String(item.sell || '').trim(),
+            spread: String(item.spread || '').trim(),
+            updatedAtText: String(item.updatedAtText || '').trim(),
+            change: String(item.change || '').trim(),
+            changeClass: String(item.changeClass || '').trim(),
+            search: String(item.search || '').trim()
+        }))
+        .filter(item => item.id && item.category && item.title)
+        .slice(0, 120);
+}
+
 function normalizeDashboardPayload(body = {}) {
     const filters = {};
     const items = {};
@@ -55,7 +79,8 @@ router.get('/', verifyToken, async (req, res) => {
             return res.json({
                 filters: DEFAULT_FILTERS,
                 items: DEFAULT_ITEMS,
-                order: SLOT_KEYS
+                order: SLOT_KEYS,
+                watchlist: []
             });
         }
 
@@ -63,6 +88,7 @@ router.get('/', verifyToken, async (req, res) => {
             filters: { ...DEFAULT_FILTERS, ...(dashboard.filters || {}) },
             items: { ...DEFAULT_ITEMS, ...(dashboard.items || {}) },
             order: Array.isArray(dashboard.order) && dashboard.order.length ? dashboard.order : SLOT_KEYS,
+            watchlist: normalizeWatchlistItems(dashboard.watchlist || []),
             updatedAt: dashboard.updatedAt
         });
     } catch (error) {
@@ -92,6 +118,26 @@ router.put('/', verifyToken, async (req, res) => {
     } catch (error) {
         console.error('დეშბორდის შენახვის შეცდომა:', error);
         res.status(500).json({ message: 'დეშბორდის შენახვა ვერ მოხერხდა' });
+    }
+});
+
+router.put('/watchlist', verifyToken, async (req, res) => {
+    try {
+        const watchlist = normalizeWatchlistItems(req.body && req.body.watchlist);
+        const dashboard = await UserDashboard.findOneAndUpdate(
+            { userId: req.user.userId },
+            { userId: req.user.userId, watchlist },
+            { new: true, upsert: true, setDefaultsOnInsert: true }
+        );
+
+        res.json({
+            message: 'Watchlist შენახულია',
+            watchlist: normalizeWatchlistItems(dashboard.watchlist || []),
+            updatedAt: dashboard.updatedAt
+        });
+    } catch (error) {
+        console.error('Watchlist-ის შენახვის შეცდომა:', error);
+        res.status(500).json({ message: 'Watchlist-ის შენახვა ვერ მოხერხდა' });
     }
 });
 

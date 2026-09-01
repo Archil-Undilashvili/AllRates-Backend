@@ -44,6 +44,7 @@ const gasRoutes = require('./routes/gas');
 const alertRoutes = require('./routes/alerts');
 const marketHistoryRoutes = require('./routes/marketHistory');
 const sheetsRoutes = require('./routes/sheets');
+const economicCalendarRoutes = require('./routes/economicCalendar');
 const { processRateAlerts } = require('./services/alertProcessor');
 const { syncMarketHistory } = require('./services/marketHistorySync');
 const { getSheetsCache } = require('./services/sheetsCache');
@@ -62,12 +63,91 @@ app.use('/api/gas', gasRoutes);
 app.use('/api/alerts', alertRoutes);
 app.use('/api/market-history', marketHistoryRoutes);
 app.use('/api/sheets', sheetsRoutes.router);
+app.use('/api/economic-calendar', economicCalendarRoutes);
 app.get('/api/data', sheetsRoutes.dataHandler);
 
 const PORT = process.env.PORT || 3000;
 const MONGODB_URI = process.env.MONGODB_URI;
 let alertProcessingInProgress = false;
 let marketHistorySyncInProgress = false;
+let companyRatesRefreshInProgress = false;
+
+const COMPANY_RATE_SCRAPERS = [
+  fetchRicoRates,
+  fetchCrystalRates,
+  fetchKursiRates,
+  fetchGiroRates,
+  fetchValutoRates,
+  fetchBOGRates,
+  fetchTBCRates,
+  fetchLibertyRates,
+  fetchBBRates,
+  fetchCredoRates,
+  fetchCartuRates,
+  fetchInteliExpressRates,
+  fetchMBCRates,
+  fetchGoaRates,
+  fetchHashRates,
+  fetchTerabankRates,
+  fetchHalykRates,
+  fetchIsBankRates,
+  fetchSilkRates,
+  fetchLeaderRates,
+  fetchSmartiRates,
+  fetchCentralRates,
+  fetchGeorgianCreditRates,
+  fetchTbmcRates,
+  fetchBermeliRates,
+  fetchAlphaExpressRates,
+  fetchScappRates,
+  fetchExpressLombardRates
+];
+
+function getTbilisiScheduleParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Tbilisi',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(date).reduce((acc, part) => {
+    acc[part.type] = part.value;
+    return acc;
+  }, {});
+
+  return {
+    weekday: parts.weekday,
+    hour: Number(parts.hour),
+    minute: Number(parts.minute)
+  };
+}
+
+function shouldRefreshCompanyRates(date = new Date()) {
+  const { weekday, hour, minute } = getTbilisiScheduleParts(date);
+  const isFiveMinuteMark = minute % 5 === 0;
+
+  if (['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(weekday)) {
+    return hour >= 9 || isFiveMinuteMark;
+  }
+
+  if (weekday === 'Sat') return isFiveMinuteMark;
+  if (weekday === 'Sun') return hour >= 2 && hour < 9 && isFiveMinuteMark;
+  return false;
+}
+
+async function runCompanyRatesRefresh(source) {
+  if (companyRatesRefreshInProgress) return;
+  companyRatesRefreshInProgress = true;
+  try {
+    console.log(`⏳ ვიწყებ კურსების განახლებას (${source})...`);
+    await Promise.allSettled(COMPANY_RATE_SCRAPERS.map(scraper => scraper()));
+    console.log('✅ კურსების განახლება დასრულდა!');
+  } catch (error) {
+    console.error(`⚠️ კურსების განახლების შეცდომა (${source}):`, error.message);
+  } finally {
+    companyRatesRefreshInProgress = false;
+  }
+}
 
 function isInvalidCrystalTry(rate) {
   const buy = Number(rate?.tryBuy);
@@ -144,43 +224,13 @@ mongoose.connect(MONGODB_URI)
     sheetsRoutes.startSheetsCacheRefresh();
     runMarketHistorySync('startup');
     
-    // Start Cron Jobs (Runs every 1 minute)
+    // Start Cron Jobs. Company rates use a market-hours schedule to reduce outbound traffic.
     cron.schedule('* * * * *', async () => {
-      console.log('⏳ ვიწყებ კურსების განახლებას (Cron Job)...');
-      
-      // Promise.allSettled runs all scrapers in parallel and continues even if one fails
-      await Promise.allSettled([
-        fetchRicoRates(),
-        fetchCrystalRates(),
-        fetchKursiRates(),
-        fetchGiroRates(),
-        fetchValutoRates(),
-        fetchBOGRates(),
-        fetchTBCRates(),
-        fetchLibertyRates(),
-        fetchBBRates(),
-        fetchCredoRates(),
-        fetchCartuRates(),
-        fetchInteliExpressRates(),
-        fetchMBCRates(),
-        fetchGoaRates(),
-        fetchHashRates(),
-        fetchTerabankRates(),
-        fetchHalykRates(),
-        fetchIsBankRates(),
-        fetchSilkRates(),
-        fetchLeaderRates(),
-        fetchSmartiRates(),
-        fetchCentralRates(),
-        fetchGeorgianCreditRates(),
-        fetchTbmcRates(),
-        fetchBermeliRates(),
-        fetchAlphaExpressRates(),
-        fetchScappRates(),
-        fetchExpressLombardRates()
-      ]);
-      
-      console.log('✅ კურსების განახლება დასრულდა!');
+      if (shouldRefreshCompanyRates()) {
+        await runCompanyRatesRefresh('scheduled');
+      }
+    }, {
+      timezone: 'Asia/Tbilisi'
     });
 
     cron.schedule('* * * * *', async () => {

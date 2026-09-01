@@ -56,33 +56,47 @@ function createTransporter({ host, port, servername }) {
 }
 
 function buildAlertEmail({ alert, currentRate }) {
+  const displayName = alert.displayName || alert.companyName || alert.pair;
+  if (alert.operator === 'pct') {
+    const baseline = Number(alert.baselineRate);
+    const target = Number(alert.targetPercent ?? alert.targetRate);
+    const changePercent = Number.isFinite(baseline) && baseline > 0
+      ? (((Number(currentRate) - baseline) / baseline) * 100).toFixed(2)
+      : '';
+    return {
+      from: ALERT_EMAIL_FROM,
+      subject: 'AllRates.ge Alert',
+      text: `${displayName} შეიცვალა სამიზნე პროცენტით.\nსამიზნე ცვლილება: ${target}%\nსაბაზისო ფასი: ${baseline}\nმიმდინარე ფასი: ${currentRate}${changePercent ? `\nცვლილება: ${changePercent}%` : ''}`
+    };
+  }
+
   const directionText = alert.operator === 'gt' ? 'აღემატება' : 'ნაკლებია';
   if (alert.alertType === 'forex') {
     return {
       from: ALERT_EMAIL_FROM,
       subject: 'AllRates.ge Alert',
-      text: `FOREX წყვილის ${alert.pair} მიმდინარე კურსი ${directionText} სამიზნე მაჩვენებელს.\nსამიზნე კურსი: ${alert.targetRate}\nმიმდინარე კურსი ${currentRate}`
+      text: `FOREX წყვილის ${alert.pair} მიმდინარე კურსი ${directionText} სამიზნე მაჩვენებელს.\nსამიზნე კურსი: ${alert.targetRate}\nმიმდინარე კურსი: ${currentRate}`
     };
   }
   if (alert.alertType === 'crypto') {
     return {
       from: ALERT_EMAIL_FROM,
       subject: 'AllRates.ge Alert',
-      text: `კრიპტოვალუტის ${alert.pair} მიმდინარე ფასი ${directionText} სამიზნე მაჩვენებელს.\nსამიზნე ფასი: ${alert.targetRate}\nმიმდინარე ფასი ${currentRate}`
+      text: `კრიპტოვალუტის ${alert.pair} მიმდინარე ფასი ${directionText} სამიზნე მაჩვენებელს.\nსამიზნე ფასი: ${alert.targetRate}\nმიმდინარე ფასი: ${currentRate}`
     };
   }
   if (alert.alertType === 'asset') {
     return {
       from: ALERT_EMAIL_FROM,
       subject: 'AllRates.ge Alert',
-      text: `აქტივის ${alert.pair} მიმდინარე ფასი ${directionText} სამიზნე მაჩვენებელს.\nსამიზნე ფასი: ${alert.targetRate}\nმიმდინარე ფასი ${currentRate}`
+      text: `აქტივის ${alert.pair} მიმდინარე ფასი ${directionText} სამიზნე მაჩვენებელს.\nსამიზნე ფასი: ${alert.targetRate}\nმიმდინარე ფასი: ${currentRate}`
     };
   }
 
   return {
     from: ALERT_EMAIL_FROM,
     subject: 'AllRates.ge Alert',
-    text: `კომპანია ${alert.companyName}-ს მიმდინარე კურსი ${directionText} სამიზნე მაჩვენებელს.\nსამიზნე კურსი: ${alert.targetRate}\nმიმდინარე კურსი ${currentRate}`
+    text: `${displayName} მიმდინარე ფასი ${directionText} სამიზნე მაჩვენებელს.\nსამიზნე ფასი: ${alert.targetRate}\nმიმდინარე ფასი: ${currentRate}`
   };
 }
 

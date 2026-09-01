@@ -19,6 +19,10 @@ const dashboardSchema = new mongoose.Schema({
   order: {
     type: [String],
     default: () => []
+  },
+  watchlist: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: () => []
   }
 }, { timestamps: true });
 

@@ -9,10 +9,12 @@ const rateAlertSchema = new mongoose.Schema({
   },
   alertType: {
     type: String,
-    enum: ['company', 'forex', 'crypto', 'asset'],
+    enum: ['official', 'market', 'company', 'forex', 'crypto', 'fuel', 'asset'],
     default: 'company',
     index: true
   },
+  watchItemId: { type: String, default: '', index: true },
+  displayName: { type: String, default: '' },
   companyKey: { type: String, default: '' },
   companyName: { type: String, default: '' },
   pair: {
@@ -28,9 +30,11 @@ const rateAlertSchema = new mongoose.Schema({
   operator: {
     type: String,
     required: true,
-    enum: ['lt', 'gt']
+    enum: ['lt', 'gt', 'pct']
   },
   targetRate: { type: Number, required: true },
+  targetPercent: Number,
+  baselineRate: Number,
   status: {
     type: String,
     enum: ['active', 'triggered'],
