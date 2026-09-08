@@ -43,6 +43,8 @@ const dashboardRoutes = require('./routes/dashboard');
 const gasRoutes = require('./routes/gas');
 const alertRoutes = require('./routes/alerts');
 const marketHistoryRoutes = require('./routes/marketHistory');
+const pairHistoryRoutes = require('./routes/pairHistory');
+const cryptoHistoryRoutes = require('./routes/cryptoHistory');
 const sheetsRoutes = require('./routes/sheets');
 const economicCalendarRoutes = require('./routes/economicCalendar');
 const { processRateAlerts } = require('./services/alertProcessor');
@@ -62,6 +64,8 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/gas', gasRoutes);
 app.use('/api/alerts', alertRoutes);
 app.use('/api/market-history', marketHistoryRoutes);
+app.use('/api/pair-history', pairHistoryRoutes);
+app.use('/api/crypto-history', cryptoHistoryRoutes);
 app.use('/api/sheets', sheetsRoutes.router);
 app.use('/api/economic-calendar', economicCalendarRoutes);
 app.get('/api/data', sheetsRoutes.dataHandler);
@@ -222,6 +226,10 @@ mongoose.connect(MONGODB_URI)
   .then(() => {
     console.log('✅ დაკავშირებულია MongoDB-სთან წარმატებით!');
     sheetsRoutes.startSheetsCacheRefresh();
+    if (process.env.DISABLE_BACKGROUND_JOBS === '1') {
+      console.log('ℹ️ Background sync and cron jobs are disabled for this process.');
+      return;
+    }
     runMarketHistorySync('startup');
     
     // Start Cron Jobs. Company rates use a market-hours schedule to reduce outbound traffic.
