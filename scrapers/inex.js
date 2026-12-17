@@ -1,10 +1,12 @@
 const axios = require('axios');
 const Rate = require('../models/Rate');
+const { coreRatesProblem } = require('./lib/rateParsers');
 
 async function fetchInteliExpressRates() {
   try {
     const url = "http://ge.inteliexpress.net/_fragment?_path=default%3DLoading...%26_format%3Dhtml%26_locale%3Dge%26_controller%3DAppBundle%253AFrontend%255CMain%253AgetCurrency&_hash=0kkhjlQcYSXJcUwf5ZgqQxdPvXugZ9LjOjMyqSVjRtM%3D";
     const { data: html } = await axios.get(url, {
+      timeout: 20000,
       headers: {
         "User-Agent": "Mozilla/5.0",
         "Accept": "text/html"
@@ -26,6 +28,11 @@ async function fetchInteliExpressRates() {
 
     if (!usd || !eur) {
       throw new Error("Parsing InteliExpress failed. Raw text might have changed.");
+    }
+
+    const problem = coreRatesProblem({ usdBuy: usd.buy, usdSell: usd.sell, eurBuy: eur.buy, eurSell: eur.sell });
+    if (problem) {
+      throw new Error(`InteliExpress-ის კურსები არავალიდურია, ბაზაში არაფერი ჩაიწერა: ${problem}`);
     }
 
     const newRate = new Rate({

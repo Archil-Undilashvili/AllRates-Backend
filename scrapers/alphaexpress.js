@@ -1,6 +1,7 @@
 const axios = require('axios');
 const cheerio = require('cheerio');
 const Rate = require('../models/Rate');
+const { parseAlphaExpressHtml, coreRatesProblem } = require('./lib/rateParsers');
 
 const ALPHA_EXPRESS_URL = 'https://alphaexpress.ge/';
 
@@ -31,10 +32,18 @@ async function fetchAlphaExpressRates() {
       }
     });
 
-    const rates = parseAlphaExpressRates(html);
+    // Old markup (#exchange-rate .buy-USD ...) first, then the visible text of
+    // the new page ("USD 2.5919 ₾ 2.5919 ₾").
+    let rates = parseAlphaExpressRates(html);
+    if (coreRatesProblem(rates)) {
+      rates = parseAlphaExpressHtml(html);
+    }
 
-    if (!rates.usdBuy && !rates.usdSell && !rates.eurBuy && !rates.eurSell) {
-      throw new Error('Alpha Express HTML-ში USD/EUR კურსები ვერ მოიძებნა');
+    // Skip empty rows and rows where buy equals sell (the page then shows one
+    // reference number, not Alpha Express's own buy/sell quote).
+    const problem = coreRatesProblem(rates);
+    if (problem) {
+      throw new Error(`Alpha Express-ის კურსები არავალიდურია, ბაზაში არაფერი ჩაიწერა: ${problem}`);
     }
 
     const newRate = new Rate({
