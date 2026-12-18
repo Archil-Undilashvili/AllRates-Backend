@@ -10,6 +10,11 @@ const ALERT_EMAIL_PASS = String(process.env.EMAIL_PASS || process.env.GMAIL_APP_
 const ALERT_EMAIL_FROM = process.env.EMAIL_FROM || `"AllRates.ge" <${ALERT_EMAIL_USER}>`;
 const ALERT_EMAIL_REPLY_TO = process.env.EMAIL_REPLY_TO || ALERT_EMAIL_USER;
 const EMAIL_CONNECTION_TIMEOUT = Number(process.env.EMAIL_CONNECTION_TIMEOUT || 30000);
+
+// Resend (HTTPS API). Render-ის უფასო გეგმა SMTP პორტებს ბლოკავს, ამიტომ alert-ები Resend-ით იგზავნება.
+const RESEND_API_KEY = String(process.env.RESEND_API_KEY || '').trim();
+const RESEND_FROM = process.env.RESEND_FROM || 'AllRates.ge <alerts@allrates.ge>';
+const RESEND_API_URL = 'https://api.resend.com/emails';
 const lookup4 = promisify(dns.lookup);
 
 async function gmailTransportConfigs() {
@@ -100,12 +105,46 @@ function buildAlertEmail({ alert, currentRate }) {
   };
 }
 
+async function sendViaResend({ to, subject, text }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), EMAIL_CONNECTION_TIMEOUT);
+  try {
+    const res = await fetch(RESEND_API_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${RESEND_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: RESEND_FROM,
+        to: [to],
+        reply_to: ALERT_EMAIL_REPLY_TO,
+        subject,
+        text
+      }),
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`Resend API ${res.status}: ${body.slice(0, 300)}`);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function sendRateAlertEmail({ to, alert, currentRate }) {
-  if (!ALERT_EMAIL_PASS) {
-    throw new Error('EMAIL_PASS არ არის მითითებული');
+  const mail = buildAlertEmail({ alert, currentRate });
+
+  if (RESEND_API_KEY) {
+    await sendViaResend({ to, subject: mail.subject, text: mail.text });
+    return;
   }
 
-  const mail = buildAlertEmail({ alert, currentRate });
+  if (!ALERT_EMAIL_PASS) {
+    throw new Error('RESEND_API_KEY ან EMAIL_PASS არ არის მითითებული');
+  }
+
   const configs = await gmailTransportConfigs();
   let lastError;
 
@@ -129,6 +168,8 @@ async function sendRateAlertEmail({ to, alert, currentRate }) {
 module.exports = {
   sendRateAlertEmail,
   getAlertMailerStatus: () => ({
+    provider: RESEND_API_KEY ? 'resend' : 'smtp',
+    resendFrom: RESEND_FROM,
     user: ALERT_EMAIL_USER,
     authUser: ALERT_EMAIL_AUTH_USER,
     from: ALERT_EMAIL_FROM,
