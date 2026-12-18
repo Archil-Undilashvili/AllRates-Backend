@@ -34,6 +34,7 @@ const fetchAlphaExpressRates = require("./scrapers/alphaexpress");
 const fetchScappRates = require("./scrapers/scapp");
 const fetchExpressLombardRates = require("./scrapers/expresslombard");
 const fetchAllGasPrices = require('./scrapers/gas');
+const { runOilBenchmarkSync } = require('./services/oilBenchmarks');
 const Rate = require('./models/Rate');
 
 // Auth Routes-ის იმპორტი
@@ -247,6 +248,14 @@ mongoose.connect(MONGODB_URI)
 
     cron.schedule('*/30 * * * *', async () => {
       await runMarketHistorySync('cron');
+    }, {
+      timezone: 'Asia/Tbilisi'
+    });
+
+    // Brent/WTI: გაშვებისას ივსება ისტორია (თუ ცარიელია), შემდეგ დღეში ორჯერ ახლდება
+    runOilBenchmarkSync('startup');
+    cron.schedule('30 9,23 * * *', async () => {
+      await runOilBenchmarkSync('cron');
     }, {
       timezone: 'Asia/Tbilisi'
     });
