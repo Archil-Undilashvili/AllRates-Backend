@@ -290,6 +290,110 @@ router.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'gas-api', checkedAt: new Date().toISOString() });
 });
 
+// ---- საწვავის ანალიტიკა (analytics გვერდის გრაფიკისთვის) ----
+const GAS_ANALYTICS_MAX_DAYS = 180;
+const GAS_ANALYTICS_CACHE_MS = 10 * 60 * 1000;
+const gasAnalyticsCache = new Map();
+
+function tbilisiDayKey(value) {
+  const time = new Date(value).getTime();
+  if (!Number.isFinite(time)) return null;
+  return new Date(time + 4 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function normalizeGasProductName(name) {
+  return String(name || '').replace(/\s+/g, ' ').trim();
+}
+
+function gasProductKey(company, productName) {
+  let hash = 5381;
+  const text = productName.toLowerCase();
+  for (let i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+  return `${String(company).toUpperCase().replace(/[^A-Z0-9]/g, '')}-${hash.toString(36).toUpperCase()}`;
+}
+
+// records: GasPrice ჩანაწერები (ნებისმიერი თანმიმდევრობით).
+// აბრუნებს: საბაზრო საშუალოებს კატეგორიების მიხედვით + თითო კომპანიის თითო პროდუქტის დღიურ ფასს.
+function buildGasAnalytics(records) {
+  // თითო კომპანიისთვის თითო დღეზე ვიღებთ იმ დღის ბოლო ჩანაწერს
+  const byDay = new Map();
+  (Array.isArray(records) ? records : []).forEach((record) => {
+    const day = tbilisiDayKey(record.createdAt || record.fetchedAt);
+    if (!day || !record.company) return;
+    if (!byDay.has(day)) byDay.set(day, new Map());
+    const companies = byDay.get(day);
+    const existing = companies.get(record.company);
+    if (!existing || new Date(record.createdAt) > new Date(existing.createdAt)) companies.set(record.company, record);
+  });
+
+  const days = [...byDay.keys()].sort();
+  const series = [];
+
+  GAS_MARKET_CATEGORIES.forEach((category) => {
+    const points = [];
+    days.forEach((day) => {
+      const { average, count } = calculateGasCategoryAverage([...byDay.get(day).values()], category);
+      if (Number.isFinite(average) && average > 0) {
+        points.push({ timestamp: `${day}T00:00:00.000Z`, price: Number(average.toFixed(3)), count });
+      }
+    });
+    if (points.length) {
+      series.push({ key: `MARKET-${category.key.toUpperCase()}`, group: 'market', company: null, label: category.label, points });
+    }
+  });
+
+  const productSeries = new Map();
+  days.forEach((day) => {
+    byDay.get(day).forEach((record, company) => {
+      const seenToday = new Set();
+      (Array.isArray(record.prices) ? record.prices : []).forEach((price) => {
+        const name = normalizeGasProductName(price.product);
+        const value = getGasPrimaryPrice(price);
+        if (!name || !Number.isFinite(value) || value <= 0) return;
+        const key = gasProductKey(company, name);
+        if (seenToday.has(key)) return;
+        seenToday.add(key);
+        if (!productSeries.has(key)) productSeries.set(key, { key, group: 'company', company, label: name, points: [] });
+        productSeries.get(key).points.push({ timestamp: `${day}T00:00:00.000Z`, price: value });
+      });
+    });
+  });
+
+  const companyOrder = EXPECTED_GAS_COMPANIES;
+  [...productSeries.values()]
+    .sort((a, b) => (companyOrder.indexOf(a.company) - companyOrder.indexOf(b.company)) || a.label.localeCompare(b.label, 'ka'))
+    .forEach((item) => series.push(item));
+
+  return {
+    from: days[0] ? `${days[0]}T00:00:00.000Z` : null,
+    to: days.length ? `${days[days.length - 1]}T00:00:00.000Z` : null,
+    currency: 'GEL',
+    series
+  };
+}
+
+// GET /api/gas/analytics?days=30
+// აბრუნებს საწვავის ფასების დღიურ ისტორიას: საბაზრო საშუალოები კატეგორიებით + კომპანიების პროდუქტები.
+router.get('/analytics', async (req, res) => {
+  try {
+    const days = Math.min(Math.max(Math.round(Number(req.query.days) || 30), 1), GAS_ANALYTICS_MAX_DAYS);
+    const cached = gasAnalyticsCache.get(days);
+    if (cached && cached.expiresAt > Date.now()) return res.json(cached.payload);
+
+    const since = new Date(Date.now() - (days + 1) * 24 * 60 * 60 * 1000);
+    const records = await GasPrice.find({ createdAt: { $gte: since } })
+      .select('company prices createdAt fetchedAt')
+      .lean();
+
+    const payload = { days, ...buildGasAnalytics(records) };
+    gasAnalyticsCache.set(days, { expiresAt: Date.now() + GAS_ANALYTICS_CACHE_MS, payload });
+    res.json(payload);
+  } catch (error) {
+    console.error('API შეცდომა (gas analytics):', error);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
+
 // GET /api/gas/history?company=Gulf&limit=20
 // აბრუნებს საწვავის ფასების ბოლო ისტორიას, სურვილისამებრ კომპანიის ფილტრით.
 router.get('/history', async (req, res) => {
@@ -306,3 +410,4 @@ router.get('/history', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.buildGasAnalytics = buildGasAnalytics;
