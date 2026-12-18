@@ -291,7 +291,7 @@ router.get('/health', (req, res) => {
 });
 
 // ---- საწვავის ანალიტიკა (analytics გვერდის გრაფიკისთვის) ----
-const GAS_ANALYTICS_MAX_DAYS = 180;
+const GAS_ANALYTICS_MAX_DAYS = 3650; // "ყველა" პერიოდი
 const GAS_ANALYTICS_CACHE_MS = 10 * 60 * 1000;
 const gasAnalyticsCache = new Map();
 
