@@ -10,7 +10,7 @@ const PROXY_LIST_URLS = [
   'https://proxylist.geonode.com/api/proxy-list?limit=100&page=1&country=GE&sort_by=lastChecked&sort_type=desc'
 ];
 const LIST_CACHE_MS = 30 * 60 * 1000;
-const MAX_ATTEMPTS = 25;
+const MAX_ATTEMPTS = 40;
 
 let listCache = { expiresAt: 0, proxies: [] };
 let lastGoodProxy = null;
@@ -40,37 +40,57 @@ function agentFor(proxy) {
   return proxy.startsWith('socks') ? new SocksProxyAgent(proxy) : new HttpsProxyAgent(proxy);
 }
 
-// ჯერ პირდაპირ ცდის (სწრაფად), მერე GE პროქსებს, სანამ validate() არ მიიღებს პასუხს.
+function withHardTimeout(promise, ms, controller) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => { controller.abort(); reject(new Error(`timeout ${ms}ms`)); }, ms);
+    })
+  ]).finally(() => clearTimeout(timer));
+}
+
+// ჯერ პირდაპირ ცდის, მერე GE პროქსებს პარალელურად (BATCH ერთად), სანამ validate() არ მიიღებს პასუხს.
+// თითო მცდელობას მკაცრი ლიმიტი აქვს და მთლიან პროცესს — TOTAL_BUDGET_MS.
+const BATCH = 8;
+const TOTAL_BUDGET_MS = 90000;
+
 async function getHtmlViaGeorgia(url, { headers = {}, validate = () => true, directTimeout = 8000, proxyTimeout = 12000, label = url } = {}) {
-  const request = (extra) => axios.get(url, { headers, responseType: 'text', maxRedirects: 3, proxy: false, ...extra }).then((r) => r.data);
-  const tryCandidate = async (extra) => {
-    const html = await request(extra);
-    if (!validate(html)) throw new Error('validation failed');
-    return html;
+  const attempt = async (agent, ms) => {
+    const controller = new AbortController();
+    const request = axios.get(url, {
+      headers, responseType: 'text', maxRedirects: 3, proxy: false, timeout: ms, signal: controller.signal,
+      ...(agent ? { httpAgent: agent, httpsAgent: agent } : {})
+    }).then((r) => {
+      if (!validate(r.data)) throw new Error('validation failed');
+      return r.data;
+    });
+    return withHardTimeout(request, ms, controller);
   };
 
   try {
-    return await tryCandidate({ timeout: directTimeout });
+    return await attempt(null, directTimeout);
   } catch (_) { /* პირდაპირ არ გამოვიდა — ვცდით პროქსით */ }
 
   const proxies = await getGeorgianProxies();
   const ordered = lastGoodProxy ? [lastGoodProxy, ...proxies.filter((p) => p !== lastGoodProxy)] : proxies;
   if (!ordered.length) throw new Error(`${label}: ქართული პროქსი ვერ მოიძებნა`);
 
-  let lastError = null;
-  for (const proxy of ordered.slice(0, MAX_ATTEMPTS)) {
+  const deadline = Date.now() + TOTAL_BUDGET_MS;
+  const candidates = ordered.slice(0, MAX_ATTEMPTS);
+  for (let i = 0; i < candidates.length && Date.now() < deadline; i += BATCH) {
+    const batch = candidates.slice(i, i + BATCH);
     try {
-      const agent = agentFor(proxy);
-      const html = await tryCandidate({ timeout: proxyTimeout, httpAgent: agent, httpsAgent: agent });
+      const { html, proxy } = await Promise.any(batch.map((proxy) =>
+        attempt(agentFor(proxy), proxyTimeout).then((html) => ({ html, proxy }))));
       lastGoodProxy = proxy;
       console.log(`🌐 [${label}] წამოღებულია ქართული პროქსით (${proxy.split('://')[0]})`);
       return html;
-    } catch (error) {
-      lastError = error;
-      if (proxy === lastGoodProxy) lastGoodProxy = null;
+    } catch (_) {
+      if (batch.includes(lastGoodProxy)) lastGoodProxy = null;
     }
   }
-  throw new Error(`${label}: ვერცერთმა ქართულმა პროქსიმ ვერ იმუშავა (${ordered.length} ვცადე, ბოლო: ${lastError?.message})`);
+  throw new Error(`${label}: ვერცერთმა ქართულმა პროქსიმ ვერ იმუშავა (${Math.min(candidates.length, ordered.length)} ვცადე)`);
 }
 
 module.exports = { getHtmlViaGeorgia, parseProxyList, normalizeProxy };
