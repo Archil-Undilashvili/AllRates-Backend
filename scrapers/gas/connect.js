@@ -1,5 +1,6 @@
 const GasPrice = require('../../models/GasPrice');
-const { getHtml, stripTags, toNumber, logSaved, logError } = require('./utils');
+const { DEFAULT_HEADERS, stripTags, toNumber, logSaved, logError } = require('./utils');
+const { getHtmlViaGeorgia } = require('../lib/geoProxy');
 
 const CONNECT_URL = 'https://connect.com.ge/';
 
@@ -36,7 +37,17 @@ function parseConnectFuelPrices(html) {
 
 async function fetchConnectGasPrices() {
   try {
-    const html = await getHtml(CONNECT_URL);
+    // connect.com.ge საზღვარგარეთის სერვერებს არ პასუხობს, ამიტომ საჭიროებისას ქართული პროქსით ვკითხულობთ
+    const html = await getHtmlViaGeorgia(CONNECT_URL, {
+      label: 'Gas/Connect',
+      headers: { ...DEFAULT_HEADERS, 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' },
+      validate: (body) => {
+        try {
+          const parsed = parseConnectFuelPrices(body);
+          return parsed.length >= 3 && parsed.every((p) => [p.standardPrice, p.selfServicePrice].every((v) => v === null || (v > 1 && v < 10)));
+        } catch (_) { return false; }
+      }
+    });
     const prices = parseConnectFuelPrices(html);
 
     const doc = new GasPrice({
