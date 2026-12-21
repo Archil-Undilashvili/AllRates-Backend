@@ -14,10 +14,13 @@ function parseLukoilFuelPrices(html) {
         .filter(Boolean);
 
       if (values.length < 2) return null;
+      // Super Ecto 100 საიტზე 2022 წლიდან 0.00-ითაა (არ იყიდება) — ნულოვან ფასს არ ვინახავთ.
+      const price = toNumber(values[0]);
+      if (!Number.isFinite(price) || price <= 0) return null;
 
       return {
         product: values.slice(1).join(' '),
-        price: toNumber(values[0]),
+        price,
         currency: 'GEL'
       };
     })

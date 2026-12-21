@@ -9,6 +9,8 @@ const gasPriceItemSchema = new mongoose.Schema({
   standardPrice: Number,
   selfServicePrice: Number,
   onlinePrice: Number,
+  // ლოიალობის ბარათის ფასი (მაგ. სოკარის ენერჯი ბარათი) — საშუალოებში არ ითვლება
+  cardPrice: Number,
   currency: { type: String, default: 'GEL' },
   actionDate: String,
   details: mongoose.Schema.Types.Mixed
