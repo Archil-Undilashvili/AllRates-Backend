@@ -7,7 +7,8 @@ const { SocksProxyAgent } = require('socks-proxy-agent');
 // (TLS სერტიფიკატი ბოლომდე მოწმდება), შედეგს კი დამატებით ამოწმებს validate().
 const PROXY_LIST_URLS = [
   'https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&country=ge&proxy_format=protocolipport&format=text&timeout=20000',
-  'https://proxylist.geonode.com/api/proxy-list?limit=100&page=1&country=GE&sort_by=lastChecked&sort_type=desc'
+  'https://proxylist.geonode.com/api/proxy-list?limit=100&page=1&country=GE&sort_by=lastChecked&sort_type=desc',
+  'https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/GE/data.txt'
 ];
 const LIST_CACHE_MS = 30 * 60 * 1000;
 const MAX_ATTEMPTS = 40;
@@ -90,6 +91,7 @@ async function getHtmlViaGeorgia(url, { headers = {}, validate = () => true, dir
       if (batch.includes(lastGoodProxy)) lastGoodProxy = null;
     }
   }
+  listCache = { expiresAt: 0, proxies: [] };
   throw new Error(`${label}: ვერცერთმა ქართულმა პროქსიმ ვერ იმუშავა (${Math.min(candidates.length, ordered.length)} ვცადე)`);
 }
 

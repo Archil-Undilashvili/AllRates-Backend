@@ -18,8 +18,23 @@ const SCRAPERS = [
   { company: 'Neogas', fetcher: fetchNeogasGasPrices }
 ];
 
+const RETRY_ROUNDS = 2;
+const RETRY_DELAY_MS = 45000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function fetchAllGasPrices() {
   const results = await Promise.allSettled(SCRAPERS.map((scraper) => scraper.fetcher()));
+
+  // ჩავარდნილ კომპანიებს (მაგ. უფასო პროქსის დროებითი პრობლემა) ვცდით კიდევ ორჯერ, თითო-თითოდ
+  for (let round = 1; round <= RETRY_ROUNDS; round += 1) {
+    const failedIndexes = results.map((r, i) => (r.status === 'rejected' ? i : -1)).filter((i) => i !== -1);
+    if (!failedIndexes.length) break;
+    await sleep(RETRY_DELAY_MS);
+    for (const index of failedIndexes) {
+      console.log(`🔁 [Gas/${SCRAPERS[index].company}] განმეორებითი ცდა #${round}`);
+      results[index] = await Promise.allSettled([SCRAPERS[index].fetcher()]).then((r) => r[0]);
+    }
+  }
 
   const savedRecords = [];
   const failures = [];
