@@ -251,8 +251,9 @@ mongoose.connect(MONGODB_URI)
       timezone: 'Asia/Tbilisi'
     });
 
-    // Fuel prices change slowly, so refresh them once per day.
-    cron.schedule('15 4 * * *', async () => {
+    // Fuel prices change slowly, so refresh them once per day — 11:00 Tbilisi time,
+    // after companies publish the day's price changes (usually 09:00–10:00).
+    cron.schedule('0 11 * * *', async () => {
       console.log('⛽ ვიწყებ საწვავის ფასების განახლებას (Cron Job)...');
       await fetchAllGasPrices();
       console.log('✅ საწვავის ფასების განახლება დასრულდა!');
