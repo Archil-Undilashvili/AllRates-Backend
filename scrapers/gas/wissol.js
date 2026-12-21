@@ -23,10 +23,13 @@ function parseWissolFuelPrices(html) {
     const standardMatch = priceMatches.find((match) => !match[1].includes('is-self-service'));
     const selfServiceMatch = priceMatches.find((match) => match[1].includes('is-self-service'));
     const isElectricity = /ელ\.?\s*ენერგ|electric/i.test(product);
+    // „ვისოლ გაზი“ ბუნებრივი აირია (CNG) და არა თხევადი (LPG).
+    const isCng = !isElectricity && /გაზი|cng/i.test(product);
 
     return {
       product,
       ...(isElectricity ? { type: 'ELECTRICITY', details: { unit: 'kWh' } } : {}),
+      ...(isCng ? { productEng: 'CNG', code: 'CNG', type: 'CNG' } : {}),
       standardPrice: standardMatch ? toNumber(stripTags(standardMatch[2])) : null,
       selfServicePrice: selfServiceMatch ? toNumber(stripTags(selfServiceMatch[2])) : null,
       currency: 'GEL'

@@ -8,13 +8,11 @@ const html = `<table><tr class="prices_header">${th('first', 'თარიღი
 <!--<td class="g_col">old</td>-->${th('gp_col', 'G-Force სუპერი')}${th('gp_col', 'ევრო დიზელი')}</tr>
 <tr class="prices_cnt"><td><span>2026-12-02</span></td>${td('g_col', '4.49')}${td('g_col', '4.69')}${td('gp_col', '4.39')}${td('gp_col last', '4.59')}</tr></table>`;
 
-test('Gulf parser keeps Gulf and Gulf+ columns apart', () => {
+test('Gulf parser stores Gulf+ (self-service network) as selfServicePrice', () => {
   const { latestDate, prices } = parseGulfFuelPrices(html);
   assert.strictEqual(latestDate, '2026-12-02');
-  assert.deepStrictEqual(prices.map((p) => [p.product, p.price, p.details.network]), [
-    ['G-Force სუპერი', 4.49, 'Gulf'],
-    ['ევრო დიზელი', 4.69, 'Gulf'],
-    ['G-Force სუპერი (Gulf+)', 4.39, 'Gulf+'],
-    ['ევრო დიზელი (Gulf+)', 4.59, 'Gulf+']
+  assert.deepStrictEqual(prices.map((p) => [p.product, p.price, p.selfServicePrice]), [
+    ['G-Force სუპერი', 4.49, 4.39],
+    ['ევრო დიზელი', 4.69, 4.59]
   ]);
 });

@@ -36,7 +36,7 @@ const GAS_MARKET_CATEGORIES = [
   {
     key: 'lpg',
     label: 'თხევადი გაზი',
-    match: (text) => (text.includes('lpg') || text.includes('თხევად') || text.includes('გაზი') || text.includes('აირი')) && !text.includes('ბუნებრივ')
+    match: (text) => (text.includes('lpg') || text.includes('თხევად') || text.includes('გაზი') || text.includes('აირი')) && !text.includes('ბუნებრივ') && !text.includes('cng')
   }
 ];
 
@@ -59,22 +59,34 @@ function getGasPrimaryPrice(price) {
   return NaN;
 }
 
-function getGasComparablePrice(price) {
-  const values = [];
-  const primary = getGasPrimaryPrice(price);
+// საშუალოები ცალ-ცალკე ითვლება ორი ფასის ტიპისთვის:
+//  - standard: ძირითადი (სტანდარტული) ფასი
+//  - selfService: თვითმომსახურების ფასი (მხოლოდ იმ კომპანიებზე, ვისაც აქვს)
+// ონლაინ/ბარათის ფასები საშუალოში არ ერევა, რომ სხვადასხვა ტიპის ფასები ერთმანეთს არ შეედაროს.
+const GAS_PRICE_MODES = ['standard', 'selfService'];
+// კომპანიის ბოლო ჩანაწერი საშუალოში ითვლება მაქსიმუმ 7 დღე — თუ სკრეპერი დიდხანს ფუჭდება, ძველი ფასი აღარ ერევა
+const GAS_STALE_RECORD_MS = 7 * 24 * 60 * 60 * 1000;
+// ცვლილება ითვლება წინა დღის ჩანაწერთან (არანაკლებ 20 საათით ადრე), არა იმავე დღის ხელახალ განახლებასთან
+const GAS_PREVIOUS_MIN_GAP_MS = 20 * 60 * 60 * 1000;
 
-  if (Number.isFinite(primary) && primary > 0) values.push(primary);
-  if (Number(price.selfServicePrice) > 0) values.push(Number(price.selfServicePrice));
-  if (Number(price.onlinePrice) > 0) values.push(Number(price.onlinePrice));
-
-  return values.length ? Math.min(...values) : NaN;
+function isGasFallbackPrice(record, price) {
+  return Boolean(record?.fallback || record?.details?.fallback || price?.fallback || price?.details?.fallback);
 }
 
-function calculateGasCategoryAverage(records, category) {
+function getGasModePrice(price, mode = 'standard') {
+  if (mode === 'selfService') {
+    const value = Number(price?.selfServicePrice);
+    return Number.isFinite(value) && value > 0 ? value : NaN;
+  }
+  const value = getGasPrimaryPrice(price || {});
+  return Number.isFinite(value) && value > 0 ? value : NaN;
+}
+
+function calculateGasCategoryAverage(records, category, mode = 'standard') {
   const companyBestPrices = [];
 
   records.forEach((record) => {
-    const companyBestPrice = getGasCategoryCompanyBestPrice(record, category);
+    const companyBestPrice = getGasCategoryCompanyBestPrice(record, category, mode);
     if (Number.isFinite(companyBestPrice) && companyBestPrice > 0) companyBestPrices.push(companyBestPrice);
   });
 
@@ -86,17 +98,19 @@ function calculateGasCategoryAverage(records, category) {
   };
 }
 
-function getGasCategoryCompanyBestPrice(record, category) {
+// კომპანიის კატეგორიაში ყველაზე იაფი პროდუქტის ფასი მოცემული ტიპით (მაგ. Connect-ის ორი დიზელიდან იაფი)
+function getGasCategoryCompanyBestPrice(record, category, mode = 'standard') {
   const prices = Array.isArray(record?.prices) ? record.prices : [];
   const companyCategoryPrices = prices
+    .filter((price) => !isGasFallbackPrice(record, price))
     .filter((price) => category.match(`${price.product || ''} ${price.productEng || ''} ${price.code || ''} ${price.type || ''}`.toLowerCase()))
-    .map(getGasComparablePrice)
+    .map((price) => getGasModePrice(price, mode))
     .filter((value) => Number.isFinite(value) && value > 0);
 
   return companyCategoryPrices.length ? Math.min(...companyCategoryPrices) : null;
 }
 
-function calculateGasComparableChange(companyPairs, category) {
+function calculateGasComparableChange(companyPairs, category, mode = 'standard') {
   const currentComparable = [];
   const previousComparable = [];
 
@@ -104,8 +118,8 @@ function calculateGasComparableChange(companyPairs, category) {
     const [latestRecord, previousRecord] = Array.isArray(group.records) ? group.records : [];
     if (!latestRecord || !previousRecord) return;
 
-    const currentPrice = getGasCategoryCompanyBestPrice(latestRecord, category);
-    const previousPrice = getGasCategoryCompanyBestPrice(previousRecord, category);
+    const currentPrice = getGasCategoryCompanyBestPrice(latestRecord, category, mode);
+    const previousPrice = getGasCategoryCompanyBestPrice(previousRecord, category, mode);
     if (!Number.isFinite(currentPrice) || !Number.isFinite(previousPrice) || previousPrice <= 0) return;
 
     currentComparable.push(currentPrice);
@@ -147,25 +161,46 @@ function buildGasMarketSummaryFromCompanyPairs(companyPairs) {
     return !latest || recordDate > latest ? recordDate : latest;
   }, null);
 
+  const summarize = (category, mode) => {
+    const current = calculateGasCategoryAverage(latestRecords, category, mode);
+    const previous = calculateGasCategoryAverage(previousRecords, category, mode);
+    const comparable = calculateGasComparableChange(companyPairs, category, mode);
+    return {
+      average: current.average,
+      previousAverage: comparable.previousAverage,
+      changePercent: comparable.changePercent,
+      count: current.count,
+      previousCount: previous.count,
+      comparableCount: comparable.comparableCount
+    };
+  };
+
   return {
     updatedAt: latestUpdatedAt ? latestUpdatedAt.toISOString() : new Date().toISOString(),
-    categories: GAS_MARKET_CATEGORIES.map((category) => {
-      const current = calculateGasCategoryAverage(latestRecords, category);
-      const previous = calculateGasCategoryAverage(previousRecords, category);
-      const comparable = calculateGasComparableChange(companyPairs, category);
-
-      return {
-        key: category.key,
-        label: category.label,
-        average: current.average,
-        previousAverage: comparable.previousAverage,
-        changePercent: comparable.changePercent,
-        count: current.count,
-        previousCount: previous.count,
-        comparableCount: comparable.comparableCount
-      };
-    })
+    priceType: 'standard',
+    categories: GAS_MARKET_CATEGORIES.map((category) => ({
+      key: category.key,
+      label: category.label,
+      ...summarize(category, 'standard'),
+      selfService: summarize(category, 'selfService')
+    }))
   };
+}
+
+// თითო კომპანიისთვის: ბოლო ჩანაწერი (თუ 7 დღეზე ძველი არ არის) და წინა დღის ჩანაწერი
+function pickGasCompanyPairs(groups, now = Date.now()) {
+  return (Array.isArray(groups) ? groups : []).map((group) => {
+    const records = (group.records || [])
+      .slice()
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const latest = records[0];
+    if (!latest || now - new Date(latest.createdAt).getTime() > GAS_STALE_RECORD_MS) {
+      return { company: group.company || group._id, records: [] };
+    }
+    const latestTime = new Date(latest.createdAt).getTime();
+    const previous = records.find((record) => latestTime - new Date(record.createdAt).getTime() >= GAS_PREVIOUS_MIN_GAP_MS);
+    return { company: group.company || group._id, records: previous ? [latest, previous] : [latest] };
+  });
 }
 
 async function getGasMarketSummary() {
@@ -174,13 +209,17 @@ async function getGasMarketSummary() {
     return gasMarketSummaryCache.payload;
   }
 
-  const companyPairs = await GasPrice.aggregate([
+  // ბოლო 9 დღის ჩანაწერები საკმარისია: ბოლო ჩანაწერი 7 დღემდე + წინა დღე
+  const since = new Date(now - GAS_STALE_RECORD_MS - 2 * 24 * 60 * 60 * 1000);
+  const groups = await GasPrice.aggregate([
+    { $match: { createdAt: { $gte: since } } },
     { $sort: { company: 1, createdAt: -1 } },
+    { $project: { company: 1, prices: 1, createdAt: 1, fetchedAt: 1 } },
     { $group: { _id: '$company', records: { $push: '$$ROOT' } } },
-    { $project: { company: '$_id', records: { $slice: ['$records', 2] } } }
+    { $project: { company: '$_id', records: 1 } }
   ]);
 
-  const payload = buildGasMarketSummaryFromCompanyPairs(companyPairs);
+  const payload = buildGasMarketSummaryFromCompanyPairs(pickGasCompanyPairs(groups, now));
   gasMarketSummaryCache = {
     expiresAt: now + GAS_MARKET_SUMMARY_CACHE_MS,
     payload
@@ -314,7 +353,7 @@ function gasProductKey(company, productName) {
 
 // records: GasPrice ჩანაწერები (ნებისმიერი თანმიმდევრობით).
 // აბრუნებს: საბაზრო საშუალოებს კატეგორიების მიხედვით + თითო კომპანიის თითო პროდუქტის დღიურ ფასს.
-function buildGasAnalytics(records) {
+function buildGasAnalytics(records, options = {}) {
   // თითო კომპანიისთვის თითო დღეზე ვიღებთ იმ დღის ბოლო ჩანაწერს
   const byDay = new Map();
   (Array.isArray(records) ? records : []).forEach((record) => {
@@ -326,13 +365,27 @@ function buildGasAnalytics(records) {
     if (!existing || new Date(record.createdAt) > new Date(existing.createdAt)) companies.set(record.company, record);
   });
 
-  const days = [...byDay.keys()].sort();
+  const allDays = [...byDay.keys()].sort();
+  const days = options.fromDay ? allDays.filter((day) => day >= options.fromDay) : allDays;
   const series = [];
+
+  // საბაზრო საშუალოსთვის: თუ კომპანიის სკრეპერი რომელიმე დღეს ვერ მუშაობდა, ვიყენებთ მის ბოლო ცნობილ
+  // ფასს (მაქსიმუმ 7 დღე), რომ ერთი კომპანიის გამოტოვებამ საშუალო ხელოვნურად არ გადახტუნოს.
+  const marketRecordsByDay = new Map();
+  const lastKnown = new Map();
+  const dayMs = (day) => Date.parse(`${day}T00:00:00Z`);
+  allDays.forEach((day) => {
+    byDay.get(day).forEach((record, company) => lastKnown.set(company, { day, record }));
+    const active = [...lastKnown.values()]
+      .filter((item) => dayMs(day) - dayMs(item.day) <= GAS_STALE_RECORD_MS)
+      .map((item) => item.record);
+    marketRecordsByDay.set(day, active);
+  });
 
   GAS_MARKET_CATEGORIES.forEach((category) => {
     const points = [];
     days.forEach((day) => {
-      const { average, count } = calculateGasCategoryAverage([...byDay.get(day).values()], category);
+      const { average, count } = calculateGasCategoryAverage(marketRecordsByDay.get(day), category, 'standard');
       if (Number.isFinite(average) && average > 0) {
         points.push({ timestamp: `${day}T00:00:00.000Z`, price: Number(average.toFixed(3)), count });
       }
@@ -349,7 +402,7 @@ function buildGasAnalytics(records) {
       (Array.isArray(record.prices) ? record.prices : []).forEach((price) => {
         const name = normalizeGasProductName(price.product);
         const value = getGasPrimaryPrice(price);
-        if (!name || !Number.isFinite(value) || value <= 0) return;
+        if (!name || !Number.isFinite(value) || value <= 0 || isGasFallbackPrice(record, price)) return;
         const key = gasProductKey(company, name);
         if (seenToday.has(key)) return;
         seenToday.add(key);
@@ -381,11 +434,13 @@ router.get('/analytics', async (req, res) => {
     if (cached && cached.expiresAt > Date.now()) return res.json(cached.payload);
 
     const since = new Date(Date.now() - (days + 1) * 24 * 60 * 60 * 1000);
-    const records = await GasPrice.find({ createdAt: { $gte: since } })
+    // +7 დღე უკან, რომ პერიოდის დასაწყისშიც ჰქონდეს საშუალოს კომპანიების ბოლო ცნობილი ფასები
+    const lookback = new Date(since.getTime() - GAS_STALE_RECORD_MS);
+    const records = await GasPrice.find({ createdAt: { $gte: lookback } })
       .select('company prices createdAt fetchedAt')
       .lean();
 
-    const payload = { days, ...buildGasAnalytics(records) };
+    const payload = { days, ...buildGasAnalytics(records, { fromDay: tbilisiDayKey(since) }) };
     gasAnalyticsCache.set(days, { expiresAt: Date.now() + GAS_ANALYTICS_CACHE_MS, payload });
     res.json(payload);
   } catch (error) {
@@ -411,3 +466,5 @@ router.get('/history', async (req, res) => {
 
 module.exports = router;
 module.exports.buildGasAnalytics = buildGasAnalytics;
+module.exports.buildGasMarketSummaryFromCompanyPairs = buildGasMarketSummaryFromCompanyPairs;
+module.exports.pickGasCompanyPairs = pickGasCompanyPairs;
