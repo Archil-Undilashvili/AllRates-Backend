@@ -3,8 +3,8 @@ const { getHtml, stripTags, toNumber, logSaved, logError } = require('./utils');
 
 const GULF_URL = 'https://gulf.ge/ge/fuel_prices';
 
-// ცხრილში ორი ქსელია: Gulf (td.g_col) და Gulf+ (td.gp_col). ორივეს ვინახავთ;
-// Gulf+-ის პროდუქტებს სახელს ვუმატებთ " (Gulf+)", რომ ერთმანეთში არ აირიოს.
+// ცხრილში ორი ქსელია: Gulf (td.g_col) და Gulf+ (td.gp_col). Gulf+ გალფის თვითმომსახურების ქსელია
+// (gulfplus.ge), ამიტომ Gulf+-ის ფასს ვინახავთ იმავე პროდუქტის selfServicePrice-ად.
 function parseGulfFuelPrices(html) {
   const visibleHtml = String(html).replace(/<!--[\s\S]*?-->/g, '');
   const headerMatch = visibleHtml.match(/<tr[^>]*class=["'][^"']*prices_header[^"']*["'][^>]*>([\s\S]*?)<\/tr>/i);
@@ -21,18 +21,25 @@ function parseGulfFuelPrices(html) {
   const headers = readCells(headerMatch[1]);
   const cells = readCells(rowMatch[1]);
   const latestDate = cells[0] ? cells[0].text : null;
+  const normalize = (name) => String(name || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-  const prices = headers.map((header, index) => {
-    if (!header.network || !header.text) return null;
+  const prices = [];
+  const selfService = [];
+  headers.forEach((header, index) => {
+    if (!header.network || !header.text) return;
     const value = toNumber(cells[index] && cells[index].text);
-    if (!Number.isFinite(value) || value <= 0) return null;
-    return {
-      product: header.network === 'Gulf+' ? `${header.text} (Gulf+)` : header.text,
-      price: value,
-      currency: 'GEL',
-      details: { network: header.network }
-    };
-  }).filter(Boolean);
+    if (!Number.isFinite(value) || value <= 0) return;
+    if (header.network === 'Gulf') prices.push({ product: header.text, price: value, selfServicePrice: null, currency: 'GEL' });
+    else selfService.push({ name: header.text, value });
+  });
+
+  selfService.forEach((item, index) => {
+    const target = prices.find((price) => normalize(price.product) === normalize(item.name)) || prices[index];
+    if (target && target.selfServicePrice === null) {
+      target.selfServicePrice = item.value;
+      target.details = { selfServiceNetwork: 'Gulf+' };
+    }
+  });
 
   if (!prices.length) throw new Error('Gulf price cells were not found.');
   return { latestDate, prices };
