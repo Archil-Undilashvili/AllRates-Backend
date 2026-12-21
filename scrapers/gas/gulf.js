@@ -3,28 +3,38 @@ const { getHtml, stripTags, toNumber, logSaved, logError } = require('./utils');
 
 const GULF_URL = 'https://gulf.ge/ge/fuel_prices';
 
+// ცხრილში ორი ქსელია: Gulf (td.g_col) და Gulf+ (td.gp_col). ორივეს ვინახავთ;
+// Gulf+-ის პროდუქტებს სახელს ვუმატებთ " (Gulf+)", რომ ერთმანეთში არ აირიოს.
 function parseGulfFuelPrices(html) {
   const visibleHtml = String(html).replace(/<!--[\s\S]*?-->/g, '');
   const headerMatch = visibleHtml.match(/<tr[^>]*class=["'][^"']*prices_header[^"']*["'][^>]*>([\s\S]*?)<\/tr>/i);
   if (!headerMatch) throw new Error('Gulf price table header was not found.');
-
-  const headers = [...headerMatch[1].matchAll(/<span[^>]*class=["']normal["'][^>]*>([\s\S]*?)<\/span>/gi)]
-    .map((match) => stripTags(match[1]))
-    .filter(Boolean);
-
   const rowMatch = visibleHtml.match(/<tr[^>]*class=["'][^"']*prices_cnt[^"']*["'][^>]*>([\s\S]*?)<\/tr>/i);
   if (!rowMatch) throw new Error('Gulf latest price row was not found.');
 
-  const cells = [...rowMatch[1].matchAll(/<td[^>]*>\s*<span>([\s\S]*?)<\/span>\s*<\/td>/gi)]
-    .map((match) => stripTags(match[1]));
+  const readCells = (rowHtml) => [...rowHtml.matchAll(/<td([^>]*)>([\s\S]*?)<\/td>/gi)].map((m) => {
+    const cls = (m[1].match(/class=["']([^"']*)["']/i) || [])[1] || '';
+    const normal = m[2].match(/<span[^>]*class=["']normal["'][^>]*>([\s\S]*?)<\/span>/i);
+    return { network: /\bgp_col\b/.test(cls) ? 'Gulf+' : /\bg_col\b/.test(cls) ? 'Gulf' : null, text: stripTags(normal ? normal[1] : m[2]) };
+  });
 
-  const [latestDate, ...priceCells] = cells;
-  const prices = headers.slice(1).map((product, index) => ({
-    product,
-    price: toNumber(priceCells[index]),
-    currency: 'GEL'
-  }));
+  const headers = readCells(headerMatch[1]);
+  const cells = readCells(rowMatch[1]);
+  const latestDate = cells[0] ? cells[0].text : null;
 
+  const prices = headers.map((header, index) => {
+    if (!header.network || !header.text) return null;
+    const value = toNumber(cells[index] && cells[index].text);
+    if (!Number.isFinite(value) || value <= 0) return null;
+    return {
+      product: header.network === 'Gulf+' ? `${header.text} (Gulf+)` : header.text,
+      price: value,
+      currency: 'GEL',
+      details: { network: header.network }
+    };
+  }).filter(Boolean);
+
+  if (!prices.length) throw new Error('Gulf price cells were not found.');
   return { latestDate, prices };
 }
 
