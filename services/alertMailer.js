@@ -135,9 +135,15 @@ async function sendViaResend({ to, subject, text }) {
 
 async function sendRateAlertEmail({ to, alert, currentRate }) {
   const mail = buildAlertEmail({ alert, currentRate });
+  await sendEmail({ to, subject: mail.subject, text: mail.text });
+}
+
+// ზოგადი ტექსტური მეილი (Resend, თუ არა და Gmail SMTP).
+async function sendEmail({ to, subject, text }) {
+  const mail = { from: ALERT_EMAIL_FROM, subject, text };
 
   if (RESEND_API_KEY) {
-    await sendViaResend({ to, subject: mail.subject, text: mail.text });
+    await sendViaResend({ to, subject, text });
     return;
   }
 
@@ -167,6 +173,7 @@ async function sendRateAlertEmail({ to, alert, currentRate }) {
 
 module.exports = {
   sendRateAlertEmail,
+  sendEmail,
   getAlertMailerStatus: () => ({
     provider: RESEND_API_KEY ? 'resend' : 'smtp',
     resendFrom: RESEND_FROM,

@@ -25,7 +25,8 @@ function publicUser(user) {
         email: user.email,
         role: user.role,
         isVerified: user.isVerified,
-        status: user.status
+        status: user.status,
+        isAdmin: require('./admin').isAdminUser(user)
     };
 }
 
