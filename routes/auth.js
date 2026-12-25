@@ -77,6 +77,7 @@ router.post('/register', async (req, res) => {
             isVerified: !REQUIRE_EMAIL_VERIFICATION
         });
         await newUser.save();
+        require('./admin').notifyNewUser(newUser);
 
         if (!REQUIRE_EMAIL_VERIFICATION) {
             const token = buildToken(newUser);

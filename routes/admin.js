@@ -235,5 +235,21 @@ router.get('/audit', async (req, res) => {
   res.json({ entries: entries.map(e => ({ at: iso(e.at), admin: e.admin, action: e.action, target: e.target || '' })) });
 });
 
+// ახალი რეგისტრაციის შეტყობინება ადმინებს (ფონურად; რეგისტრაციას არ აჩერებს).
+function notifyNewUser(user) {
+  const to = [...adminEmails()].filter(e => e !== String(user.email || '').toLowerCase());
+  if (!to.length) return;
+  (async () => {
+    const total = await User.countDocuments({}).catch(() => null);
+    const at = new Date(user.createdAt || Date.now()).toLocaleString('en-GB', { timeZone: 'Asia/Tbilisi', hour12: false });
+    const text = `AllRates.ge-ზე ახალი მომხმარებელი დარეგისტრირდა.\n\nსახელი: ${user.name}\nელფოსტა: ${user.email}\nდრო: ${at} (თბილისი)${total ? `\nსულ მომხმარებელი: ${total}` : ''}\n\nადმინ პანელი: https://allrates.ge/admin`;
+    for (const addr of to) {
+      try { await sendEmail({ to: addr, subject: `AllRates.ge: ახალი მომხმარებელი — ${user.email}`, text }); }
+      catch (error) { console.error('New-user admin email failed:', error.message); }
+    }
+  })();
+}
+
 module.exports = router;
 module.exports.isAdminUser = isAdminUser;
+module.exports.notifyNewUser = notifyNewUser;
